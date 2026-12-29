@@ -442,7 +442,7 @@ const S = {
   atb:null, appt:null, scope:"patient", apptMode:"hold",
   map:{}, apptMap:{}, A:null,
   cats:Object.fromEntries(Object.entries(CATS).map(([k,v]) => [k, v.def])),
-  pcSel:new Set(["SELF-PAY","CBC","ART","NOINS"]), carriers:new Map(), carriersFull:false,
+  skipAppt:false, pcSel:new Set(["SELF-PAY","CBC","ART","NOINS"]), carriers:new Map(), carriersFull:false,
   names:[], tab:0, colSel:{patient:null, insurance:null}, colSearch:{patient:"", insurance:""}
 };
 try { S.names = JSON.parse(localStorage.getItem("cbrwo.names") || "[]"); } catch(e) { S.names = []; }
@@ -552,6 +552,9 @@ async function analyze(){
 }
 
 const apptOK = () => !!(S.A && S.A.apptSet && S.A.apptMatched > 0);
+const skipOn = () => !apptOK() && S.skipAppt;
+const catUsable = k => !(CATS[k].needAppt && !apptOK()) || (k === "MC + Refund" && skipOn());
+const RED = "FFC7CE";
 /* ---------- categorise + comments ---------- */
 function buildPatient(){
   const A = S.A, m = S.map, th = +$("#threshold").value || 0, hasAppt = apptOK();
@@ -582,7 +585,9 @@ function buildPatient(){
       }
       const head = `V#${c.v}, As per review ${money(c.b)} is true credit`;
       let txt;
-      if (!applied.length){
+      const unchecked = skipOn() && leftStatus === "Refund";
+      if (!applied.length && unchecked){ txt = `${head}. Remaining credit of ${money(c.b)}.`; }
+      else if (!applied.length){
         const st = leftStatus || status(-c.b);
         txt = st === "Refund" ? `${head}. Upon checking, ${REASON}. Hence approved ${money(c.b)} to refund.`
             : st === "CIP" ? `${head}, but upon checking, there is a claim yet to be processed. Hence held the credit.`
@@ -592,6 +597,7 @@ function buildPatient(){
         const parts = applied.map(x => `V#${x.v} (${money(x.full)})`);
         const list = parts.length === 1 ? `there is a debit balance in ${parts[0]}` : `there are debit balances in ${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
         let tail = "";
+        if (amt > EPS && unchecked){ comments.set(c, `${head}. Upon checking, ${list}. Hence transferred the credit. Remaining credit of ${money(amt)}.`); continue; }
         if (amt > EPS){
           const r = money(amt);
           tail = leftStatus === "Refund" ? `, and approved the remaining credit of ${r} to refund as ${REASON}`
@@ -603,7 +609,7 @@ function buildPatient(){
       }
       comments.set(c, txt);
     }
-    out.push({a:o.a, cat, rows, comments, patBal, acctBal:r2(A.acctSum.get(o.a) || 0)});
+    out.push({a:o.a, cat, rows, comments, patBal, acctBal:r2(A.acctSum.get(o.a) || 0), unchecked: skipOn() && cat === "MC + Refund"});
   }
   return out;
 }
@@ -637,7 +643,7 @@ function cellValue(key, row, ctx){
     case "__bal": return r2(row.b);
     case "__patBal": return ctx.patBal ?? "";
     case "__acctBal": return ctx.acctBal ?? "";
-    case "__cat": return fullName(ctx.cat);
+    case "__cat": return fullName(ctx.cat) + (ctx.unchecked ? " (appt not checked)" : "");
     case "__assigned": return ctx.who || "";
     case "__comment": return ctx.comment || "";
     default: return "";
@@ -662,13 +668,13 @@ function buildTabs(){
   const tabs = [], scope = S.scope, tabMode = document.querySelector("input[name=tabmode]:checked").value;
   const hasAppt = apptOK();
   if (scope !== "insurance"){
-    const accts = buildPatient().filter(x => S.cats[x.cat] && !(CATS[x.cat].needAppt && !hasAppt));
+    const accts = buildPatient().filter(x => S.cats[x.cat] && catUsable(x.cat));
     accts.sort((x, y) => naturalCmp(String(x.rows[0].r[S.map.account]), String(y.rows[0].r[S.map.account])));
     const rep = {}; const who = assign(accts.map(x => x.a), rep);
     const wantC = $("#vCredit").checked, wantD = $("#vDebit").checked;
     const rowsFor = list => { const out = []; for (const x of list){ for (const r of x.rows){
       if (r.b < -EPS ? !wantC : !wantD) continue;
-      out.push({row:r, ctx:{cat:x.cat, patBal:x.patBal, acctBal:x.acctBal, who:who.get(x.a), comment:x.comments.get(r)}});
+      out.push({row:r, ctx:{cat:x.cat, unchecked:x.unchecked, patBal:x.patBal, acctBal:x.acctBal, who:who.get(x.a), comment:x.comments.get(r)}});
     }} return out; };
     if (tabMode === "cat"){
       Object.keys(CATS).forEach(c => { const l = accts.filter(x => x.cat === c); if (l.length) tabs.push({name:(fullName(c).length <= 31 ? fullName(c) : c).replace(/[\\\/?*\[\]:]/g, " "), kind:"patient", rows:rowsFor(l), accounts:l.length, rep}); });
@@ -736,15 +742,21 @@ function renderOptions(){
   pats.forEach(x => counts[x.cat] = (counts[x.cat] || 0) + 1);
   const grp = (g, title) => {
     const keys = Object.keys(CATS).filter(k => CATS[k].group === g);
-    const usable = keys.filter(k => !(CATS[k].needAppt && !hasAppt));
+    const usable = keys.filter(catUsable);
     const allOn = usable.length && usable.every(k => S.cats[k]), someOn = usable.some(k => S.cats[k]);
     return `<div class="group"><label><input type="checkbox" data-grp="${g}" ${allOn ? "checked" : ""} ${!allOn && someOn ? 'data-ind="1"' : ""}> ${title}</label>` +
-      keys.map(k => { const dis = CATS[k].needAppt && !hasAppt;
+      keys.map(k => { const dis = !catUsable(k);
         return `<label class="chk ${dis ? "dis" : ""}" title="${esc(CATS[k].name || k)}"><input type="checkbox" data-cat="${esc(k)}" ${S.cats[k] && !dis ? "checked" : ""} ${dis ? "disabled" : ""}><span class="sw" style="background:#${CATS[k].color}"></span>${esc(fullName(k))}${fullName(k) !== k ? ` <span class="muted" style="font-size:12px">(${esc(k)})</span>` : ""}<span class="cnt">${(counts[k] || 0).toLocaleString()} acct</span></label>`; }).join("") + `</div>`;
   };
   $("#catBox").innerHTML = grp("pc", "Patient credits") + grp("mp", "Move Pays");
+  if (!hasAppt){
+    const g = document.querySelectorAll("#catBox .group")[1];
+    g.insertAdjacentHTML("beforeend", `<div class="note" style="background:var(--bad-soft);color:var(--bad);margin-top:8px">
+      <label class="chk" style="padding:0"><input type="checkbox" id="skipAppt" ${S.skipAppt ? "checked" : ""}><b>Override:</b> include Move credit + Refund without the appointment check</label>
+      <div style="margin:4px 0 0 24px;font-size:12px">These rows get a red background on the account number and comment, and the comment stops at “Remaining credit of $…”.</div></div>`);
+  }
   let nC = 0, nD = 0;
-  pats.forEach(x => { if (!S.cats[x.cat] || (CATS[x.cat].needAppt && !hasAppt)) return; x.rows.forEach(r => { if (r.b < -EPS) nC++; else if (r.b > EPS) nD++; }); });
+  pats.forEach(x => { if (!S.cats[x.cat] || !catUsable(x.cat)) return; x.rows.forEach(r => { if (r.b < -EPS) nC++; else if (r.b > EPS) nD++; }); });
   [["Credit", nC], ["Debit", nD]].forEach(([k, n]) => {
     const box = $("#v" + k), none = n === 0;
     box.disabled = none; $("#l" + k).classList.toggle("dis", none);
@@ -798,7 +810,8 @@ function renderOutput(){
   const cols = selectedCols(t.kind), N = 40;
   $("#prev").innerHTML = `<table><thead><tr>${cols.map(c => `<th>${esc(c.label)}</th>`).join("")}</tr></thead><tbody>` +
     t.rows.slice(0, N).map(x => `<tr>${cols.map(c => { const v = cellValue(c.key, x.row, x.ctx), isN = typeof v === "number";
-      const st = c.key === "__cat" ? ` style="background:#${x.ctx.cat === INS_CAT ? INS_COLOR : CATS[x.ctx.cat].color}"` : "";
+      const st = c.key === "__cat" ? ` style="background:#${x.ctx.cat === INS_CAT ? INS_COLOR : CATS[x.ctx.cat].color}"`
+        : (x.ctx.unchecked && (c.key === "f:account" || c.key === "__comment")) ? ` style="background:#${RED}"` : "";
       return `<td class="${isN ? "n" : ""}"${st}>${esc(isN ? v.toFixed(2) : v)}</td>`; }).join("")}</tr>`).join("") + `</tbody></table>`;
   $("#prevNote").textContent = t.rows.length ? `Showing ${Math.min(N, t.rows.length)} of ${t.rows.length.toLocaleString()} rows.` : "No rows for the current choices.";
   const any = S.tabs.some(t => t.rows.length);
@@ -852,7 +865,7 @@ function fileName(){
   if (S.scope === "insurance") base = "Insurance Credits WO";
   else if (S.scope === "patient" && S.A){
     const hasAppt = apptOK();
-    const sel = Object.keys(CATS).filter(k => S.cats[k] && !(CATS[k].needAppt && !hasAppt));
+    const sel = Object.keys(CATS).filter(k => S.cats[k] && catUsable(k));
     const pc = sel.filter(k => CATS[k].group === "pc"), mp = sel.filter(k => CATS[k].group === "mp");
     const ONE = {"Refund":"Patient Refunds WO","CIP":"CIP WO","FA Hold":"Future Appointments WO","SB":"Small Balance WO",
       "MC":"Move Pays WO","MC + Refund":"Move Pays and Refund WO","MC + CIP":"Move Pays and CIP WO","MC + FA Hold":"Move Pays and Future Appointments WO","MC + SB":"Move Pays and Small Balance WO"};
@@ -872,6 +885,7 @@ async function downloadXlsx(){
       const catIdx = cols.findIndex(c => c.key === "__cat") + 1;
       for (const x of t.rows){
         const r = ws.addRow(cols.map(c => cellValue(c.key, x.row, x.ctx)));
+        if (x.ctx.unchecked) cols.forEach((c, i) => { if (c.key === "f:account" || c.key === "__comment") r.getCell(i + 1).fill = {type:"pattern", pattern:"solid", fgColor:{argb:"FF" + RED}}; });
         if (catIdx) r.getCell(catIdx).fill = {type:"pattern", pattern:"solid", fgColor:{argb:"FF" + (x.ctx.cat === INS_CAT ? INS_COLOR : CATS[x.ctx.cat].color)}};
       }
       cols.forEach((c, i) => { if (CALC[c.key] && CALC[c.key].num) ws.getColumn(i + 1).numFmt = "#,##0.00;(#,##0.00)"; });
@@ -928,6 +942,7 @@ document.addEventListener("change", e => {
   const t = e.target;
   if (t.dataset.map){ const [w, k] = t.dataset.map.split(":"); (w === "atb" ? S.map : S.apptMap)[k] = +t.value; if (w === "atb" && k === "carrier"){ S.carriers = new Map(); S.carriersFull = false; } if (w === "atb") S.colSel = {patient:null, insurance:null}; renderMap(); invalidate(); return; }
   if (t.dataset.cat){ S.cats[t.dataset.cat] = t.checked; refresh(); return; }
+  if (t.id === "skipAppt"){ S.skipAppt = t.checked; if (t.checked) S.cats["MC + Refund"] = true; refresh(); return; }
   if (t.dataset.grp){ Object.keys(CATS).filter(k => CATS[k].group === t.dataset.grp).forEach(k => S.cats[k] = t.checked); refresh(); return; }
   if (t.dataset.col){ const [kind, key] = t.dataset.col.split("|"); if (!S.colSel[kind]) S.colSel[kind] = new Set(colItems(kind).filter(i => i.def).map(i => i.key));
     t.checked ? S.colSel[kind].add(key) : S.colSel[kind].delete(key);
