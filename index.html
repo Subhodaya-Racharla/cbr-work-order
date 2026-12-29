@@ -413,7 +413,7 @@ const FIELDS = [
 const WORKED_FIELDS = [
   {k:"voucher", label:"Voucher number", req:true, syn:["vouchernumber","voucherno","voucher","vouchernum","voucherid","vchr","vchrno"]},
 ];
-const normV = v => String(v ?? "").trim().toUpperCase().replace(/^V\s*#?\s*/, "").replace(/\s+/g, "").replace(/\.0+$/, "").replace(/^0+(?=.)/, "");
+const normV = v => { let x = String(v ?? "").trim().toUpperCase().replace(/^V\s*#?\s*/, "").replace(/\s+/g, "").replace(/\.0+$/, ""); if (x.includes("-")) x = x.slice(x.lastIndexOf("-") + 1); return x.replace(/^0+(?=.)/, ""); };
 const APPT_FIELDS = [
   {k:"account", label:"Account number", req:true, syn:FIELDS[0].syn, avoid:FIELDS[0].avoid},
 ];
