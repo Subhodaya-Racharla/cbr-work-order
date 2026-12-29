@@ -271,6 +271,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
     <button class="btn big" id="btnXlsx">Download Excel</button>
     <button class="btn big ghost" id="btnCopy">Copy this tab for Google Sheets</button>
   </div>
+  <div class="muted" style="font-size:12px;margin-top:8px">File name: <b id="fname"></b></div>
 </section>
 
 <footer>Your data is read inside this browser only.</footer>
@@ -801,7 +802,7 @@ function renderOutput(){
       return `<td class="${isN ? "n" : ""}"${st}>${esc(isN ? v.toFixed(2) : v)}</td>`; }).join("")}</tr>`).join("") + `</tbody></table>`;
   $("#prevNote").textContent = t.rows.length ? `Showing ${Math.min(N, t.rows.length)} of ${t.rows.length.toLocaleString()} rows.` : "No rows for the current choices.";
   const any = S.tabs.some(t => t.rows.length);
-  $("#btnXlsx").disabled = !any; $("#btnCopy").disabled = !t.rows.length;
+  $("#btnXlsx").disabled = !any; $("#fname").textContent = fileName(); $("#btnCopy").disabled = !t.rows.length;
 }
 function unlock(){
   const has = !!S.atb, analysed = !!S.A;
@@ -845,6 +846,21 @@ $("#pcDefault").addEventListener("click", () => pcBulk(new Set(["SELF-PAY","CBC"
 $("#pcNone").addEventListener("click", () => pcBulk(new Set()));
 
 /* ---------- export ---------- */
+function fileName(){
+  const d = new Date(), mmddyy = String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0") + String(d.getFullYear()).slice(-2);
+  let base = "CBR WO";
+  if (S.scope === "insurance") base = "Insurance Credits WO";
+  else if (S.scope === "patient" && S.A){
+    const hasAppt = apptOK();
+    const sel = Object.keys(CATS).filter(k => S.cats[k] && !(CATS[k].needAppt && !hasAppt));
+    const pc = sel.filter(k => CATS[k].group === "pc"), mp = sel.filter(k => CATS[k].group === "mp");
+    const ONE = {"Refund":"Patient Refunds WO","CIP":"CIP WO","FA Hold":"Future Appointments WO","SB":"Small Balance WO",
+      "MC":"Move Pays WO","MC + Refund":"Move Pays and Refund WO","MC + CIP":"Move Pays and CIP WO","MC + FA Hold":"Move Pays and Future Appointments WO","MC + SB":"Move Pays and Small Balance WO"};
+    if (pc.length && !mp.length) base = pc.length === 1 ? ONE[pc[0]] : "Patient Credits WO";
+    else if (mp.length && !pc.length) base = mp.length === 1 ? ONE[mp[0]] : "Move Pays WO";
+  }
+  return `${base} ${mmddyy}.xlsx`;
+}
 async function downloadXlsx(){
   const btn = $("#btnXlsx"); btn.disabled = true; btn.textContent = "Preparing…";
   try{
@@ -863,10 +879,10 @@ async function downloadXlsx(){
       if (cols.length) ws.autoFilter = {from:{row:1, column:1}, to:{row:1, column:cols.length}};
     }
     const buf = await wb.xlsx.writeBuffer();
-    const d = new Date(), mmdd = String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
+
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([buf], {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
-    a.download = `CBR WO ${mmdd}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+    a.download = fileName(); document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     toast("Excel downloaded");
   } catch(e){ console.error(e); toast("Could not make the Excel: " + e.message); }
