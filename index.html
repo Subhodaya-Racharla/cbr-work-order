@@ -154,11 +154,8 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
       </div>
       <input type="file" id="fileAppt" accept=".csv,.txt,.xlsx,.xls" hidden>
       <div class="panel off" id="apptPanel">
-        <div class="lbl">If an account is in this report, mark it as</div>
-        <div class="seg" id="apptSeg">
-          <button data-v="hold" class="on">Future appointment hold</button>
-          <button data-v="refund">OK to refund</button>
-        </div>
+        <div class="lbl">Rule</div>
+        <div style="font-size:13px">Accounts in this report are held as <b>Future appointment hold</b>. Accounts not in it can be refunded.</div>
       </div>
     </div>
   </div>
@@ -937,7 +934,7 @@ function removeFile(which){ if (which === "atb"){ S.atb = null; S.map = {}; } el
 wireDrop("#dropAtb", "#fileAtb", "atb");
 wireDrop("#dropAppt", "#fileAppt", "appt");
 $("#scopeSeg").addEventListener("click", e => { const v = e.target.dataset.v; if (!v) return; S.scope = v; S.tab = 0; [...e.currentTarget.children].forEach(b => b.classList.toggle("on", b.dataset.v === v)); refresh(); });
-$("#apptSeg").addEventListener("click", e => { const v = e.target.dataset.v; if (!v) return; S.apptMode = v; [...e.currentTarget.children].forEach(b => b.classList.toggle("on", b.dataset.v === v)); refresh(); });
+
 document.addEventListener("change", e => {
   const t = e.target;
   if (t.dataset.map){ const [w, k] = t.dataset.map.split(":"); (w === "atb" ? S.map : S.apptMap)[k] = +t.value; if (w === "atb" && k === "carrier"){ S.carriers = new Map(); S.carriersFull = false; } if (w === "atb") S.colSel = {patient:null, insurance:null}; renderMap(); invalidate(); return; }
