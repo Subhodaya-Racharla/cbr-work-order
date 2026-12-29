@@ -28,6 +28,8 @@ main{padding:24px 0 80px}
 .lockhint{display:none;color:var(--muted);font-size:12px;margin-left:auto;font-weight:400}
 .step.locked .lockhint{display:inline}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+@media(max-width:900px){.grid3{grid-template-columns:1fr}}
 @media(max-width:760px){.grid2{grid-template-columns:1fr}}
 .drop{border:2px dashed #c4cbd6;border-radius:var(--r);min-height:170px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:18px;cursor:pointer;background:#fafbfc;transition:.15s}
 .drop:hover,.drop.over{border-color:var(--brand);background:var(--brand-soft)}
@@ -128,8 +130,8 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
 <!-- STEP 1 -->
 <section class="step" id="s1">
   <h2><span class="num">1</span>Add your reports</h2>
-  <p class="sub">Drop the ATB on the left and the appointments report on the right. CSV or Excel, any file name.</p>
-  <div class="grid2">
+  <p class="sub">Drop the ATB, the appointments report and, if you have it, the OPTIMIX report. CSV or Excel, any file name.</p>
+  <div class="grid3">
     <div>
       <div class="drop" id="dropAtb" tabindex="0">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 18v-6M9 15l3-3 3 3"/></svg>
@@ -158,6 +160,18 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
         <div style="font-size:13px">Accounts in this report are held as <b>Future appointment hold</b>. Accounts not in it can be refunded.</div>
       </div>
     </div>
+    <div>
+      <div class="drop" id="dropWorked" tabindex="0">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <div class="big">OPTIMIX report</div>
+        <div class="small" id="workedInfo">Optional. Vouchers already worked are left out</div>
+      </div>
+      <input type="file" id="fileWorked" accept=".csv,.txt,.xlsx,.xls" hidden>
+      <div class="panel off" id="workedPanel">
+        <div class="lbl">Rule</div>
+        <div style="font-size:13px">Vouchers in the OPTIMIX report are already worked, so they are <b>skipped</b>, even if the ATB still shows them.</div>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -167,14 +181,18 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
   <p class="sub">The page matched your column names on its own. Fix any that are wrong.</p>
   <div id="mapSummary"></div>
   <div class="grid2" id="mapBody" style="margin-top:10px">
-    <div class="panel" style="margin:0">
+    <div class="panel" style="margin:0;grid-column:1/-1">
       <div class="lbl">ATB columns</div>
-      <div id="mapReq"></div>
-      <details class="fold" id="optFold"><summary>Show more (optional columns)</summary><div id="mapOpt" style="margin-top:6px"></div></details>
+      <div id="mapReq" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));column-gap:28px"></div>
+      <details class="fold" id="optFold"><summary>Show more (optional columns)</summary><div id="mapOpt" style="margin-top:6px;display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));column-gap:28px"></div></details>
     </div>
     <div class="panel" style="margin:0" id="apptMapPanel">
       <div class="lbl">Appointments report columns</div>
       <div id="mapAppt"><div class="muted">No appointments report added.</div></div>
+    </div>
+    <div class="panel" style="margin:0" id="workedMapPanel">
+      <div class="lbl">OPTIMIX report columns</div>
+      <div id="mapWorked"><div class="muted">No OPTIMIX report added.</div></div>
     </div>
   </div>
   <div class="row" style="margin-top:16px">
@@ -392,6 +410,10 @@ const FIELDS = [
   {k:"location", label:"Location", syn:["location","loc","locationname","servicelocation","facility"]},
   {k:"billingProvider", label:"Billing provider", syn:["billingprovider","billprovider","billingprov","renderingprovider","provider"]},
 ];
+const WORKED_FIELDS = [
+  {k:"voucher", label:"Voucher number", req:true, syn:["vouchernumber","voucherno","voucher","vouchernum","voucherid","vchr","vchrno"]},
+];
+const normV = v => String(v ?? "").trim().toUpperCase().replace(/^V\s*#?\s*/, "").replace(/\s+/g, "").replace(/\.0+$/, "").replace(/^0+(?=.)/, "");
 const APPT_FIELDS = [
   {k:"account", label:"Account number", req:true, syn:FIELDS[0].syn, avoid:FIELDS[0].avoid},
 ];
@@ -437,6 +459,7 @@ const fullName = c => FULL[c] || c;
 /* ---------- state ---------- */
 const S = {
   atb:null, appt:null, scope:"patient", apptMode:"hold",
+  worked:null, workedMap:{},
   map:{}, apptMap:{}, A:null,
   cats:Object.fromEntries(Object.entries(CATS).map(([k,v]) => [k, v.def])),
   skipAppt:false, pcSel:new Set(["SELF-PAY","CBC","ART","NOINS"]), carriers:new Map(), carriersFull:false,
@@ -507,10 +530,15 @@ async function analyze(){
   try{
     // pass 1
     const acctSum = new Map(), insDebit = new Set(), patCredit = new Set(), insRows = [], cc = new Map();
-    let total = 0;
+    let total = 0, wSkip = 0, worked = null;
+    if (S.worked && S.workedMap.voucher >= 0){
+      worked = new Set();
+      await streamRows(S.worked, rows => { for (const r of rows){ const v = normV(r[S.workedMap.voucher]); if (v) worked.add(v); } }, p => setP(0, "Reading the OPTIMIX report…"));
+    }
     await streamRows(meta, rows => {
       for (const r of rows){
         if (!r || r.length < 2) continue;
+        if (worked && worked.has(normV(r[m.voucher]))){ wSkip++; continue; }
         const a = normAcct(r[m.account]); if (!a) continue;
         total++;
         const b = bal(r);
@@ -527,6 +555,7 @@ async function analyze(){
         if (!r || r.length < 2) continue;
         const a = normAcct(r[m.account]);
         if (!patCredit.has(a) || !isPat(r)) continue;
+        if (worked && worked.has(normV(r[m.voucher]))) continue;
         let o = pat.get(a); if (!o){ o = {a, rows:[]}; pat.set(a, o); }
         o.rows.push({r, b:bal(r)});
       }
@@ -538,7 +567,7 @@ async function analyze(){
       await streamRows(S.appt, rows => { for (const r of rows){ const a = normAcct(r[S.apptMap.account]); if (a) apptSet.add(a); } }, p => setP(0.95 + p * 0.05, "Reading appointments…"));
     }
     let apptMatched = 0; if (apptSet) apptSet.forEach(a => { if (acctSum.has(a)) apptMatched++; });
-    S.A = {total, acctSum, insDebit, pat, insRows, apptSet, apptMatched};
+    S.A = {total, acctSum, insDebit, pat, insRows, apptSet, apptMatched, worked, wSkip};
     S.carriers = cc; S.carriersFull = true; renderCarriers();
     setP(1, `Done in ${((performance.now() - t0) / 1000).toFixed(1)}s · ${total.toLocaleString()} vouchers read`);
     $("#s2").classList.add("done");
@@ -692,19 +721,29 @@ function selectedCols(kind){
 }
 
 /* ---------- rendering ---------- */
+const DROPS = {atb:{drop:"#dropAtb", info:"#atbInfo", empty:"Drag and drop here, or click to choose"},
+  appt:{drop:"#dropAppt", info:"#apptInfo", empty:"Needed for refunds and future appointment holds"},
+  worked:{drop:"#dropWorked", info:"#workedInfo", empty:"Optional. Vouchers already worked are left out"}};
 function renderDrop(which){
-  const meta = which === "atb" ? S.atb : S.appt;
-  const el = $(which === "atb" ? "#dropAtb" : "#dropAppt"), info = $(which === "atb" ? "#atbInfo" : "#apptInfo");
+  const meta = S[which];
+  const el = $(DROPS[which].drop), info = $(DROPS[which].info);
   el.classList.toggle("has", !!meta);
   if (meta){
     const mb = (meta.file.size / 1048576).toFixed(1);
     info.innerHTML = `<span class="fname">${esc(meta.file.name)}</span><br>${mb} MB · ${meta.headers.length} columns · <button class="linkbtn" data-rm="${which}">Remove</button>`;
-  } else info.textContent = which === "atb" ? "Drag and drop here, or click to choose" : "Needed for refunds and future appointment holds";
+  } else info.textContent = DROPS[which].empty;
 }
 function mapRow(f, headers, map, prefix){
   const v = map[f.k] ?? -1, miss = f.req && v < 0;
   const opts = `<option value="-1">— not in file —</option>` + headers.map((h, i) => `<option value="${i}" ${i === v ? "selected" : ""}>${esc(h || "(blank " + (i + 1) + ")")}</option>`).join("");
   return `<div class="maprow ${miss ? "miss" : ""}"><div class="f">${esc(f.label)}${f.req ? "" : ""}${f.hint ? `<small>${esc(f.hint)}</small>` : ""}</div><select data-map="${prefix}:${f.k}">${opts}</select><span class="st">${v >= 0 ? "✅" : f.req ? "⚠️" : ""}</span></div>`;
+}
+function colExamples(meta, i){
+  if (!(i >= 0)) return "";
+  const rows = meta.kind === "xlsx" ? meta.rows.slice(meta.headerRow + 1, meta.headerRow + 301) : (meta.sample || []).slice(0, 300);
+  const vals = rows.map(r => String(r[i] ?? "").trim()).filter(Boolean);
+  if (!vals.length) return `<div class="note">This column looks empty. Pick the voucher number column.</div>`;
+  return `<div class="muted" style="font-size:12px;margin-top:6px">Example values: ${vals.slice(0, 3).map(v => `“${esc(v)}”`).join(", ")}</div>`;
 }
 function apptColCheck(){
   const i = S.apptMap.account; if (!(i >= 0)) return "";
@@ -723,11 +762,13 @@ function renderMap(){
   $("#mapOpt").innerHTML = FIELDS.filter(f => !f.req).map(f => mapRow(f, h, S.map, "atb")).join("");
   $("#mapAppt").innerHTML = S.appt ? APPT_FIELDS.map(f => mapRow(f, S.appt.headers, S.apptMap, "appt")).join("") + apptColCheck() : `<div class="muted">No appointments report added.</div>`;
   const missing = FIELDS.filter(f => f.req && !(S.map[f.k] >= 0)).map(f => f.label);
+  $("#mapWorked").innerHTML = S.worked ? WORKED_FIELDS.map(f => mapRow(f, S.worked.headers, S.workedMap, "worked")).join("") + colExamples(S.worked, S.workedMap.voucher) : `<div class="muted">No OPTIMIX report added.</div>`;
   const apptMissing = S.appt && !(S.apptMap.account >= 0);
-  const ok = !missing.length && !apptMissing;
+  const workedMissing = S.worked && !(S.workedMap.voucher >= 0);
+  const ok = !missing.length && !apptMissing && !workedMissing;
   $("#mapSummary").innerHTML = ok
     ? `<span class="pill ok">✓ All required columns found</span>`
-    : `<span class="pill bad">Please pick: ${esc([...missing, ...(apptMissing ? ["Account number (appointments)"] : [])].join(", "))}</span>`;
+    : `<span class="pill bad">Please pick: ${esc([...missing, ...(apptMissing ? ["Account number (appointments)"] : []), ...(workedMissing ? ["Voucher number (OPTIMIX report)"] : [])].join(", "))}</span>`;
   $("#btnAnalyze").disabled = !ok;
 }
 function renderOptions(){
@@ -763,18 +804,22 @@ function renderOptions(){
   document.querySelectorAll("[data-ind]").forEach(el => el.indeterminate = true);
   const A = S.A, nA = A.apptSet ? A.apptSet.size : 0, pct = nA ? A.apptMatched / nA : 0;
   const colName = S.appt && S.apptMap.account >= 0 ? S.appt.headers[S.apptMap.account] : "";
-  $("#apptNote").innerHTML = !A.apptSet
+  const wNote = !A.worked ? "" : A.wSkip === 0
+    ? `<div class="note" style="background:var(--bad-soft);color:var(--bad)"><b>No match.</b> None of the ${A.worked.size.toLocaleString()} vouchers in the OPTIMIX report were found in the ATB. Check its voucher number column in step 2 and read the file again.</div>`
+    : `<div><div class="pill ok" style="margin-top:8px">✓ OPTIMIX report: ${A.wSkip.toLocaleString()} already worked vouchers skipped (${A.worked.size.toLocaleString()} in the report)</div></div>`;
+  $("#apptNote").innerHTML = wNote + (!A.apptSet
     ? `<div class="note">Add the appointments report in step 1 to unlock Refund, Future appointment hold, Move credit + Refund and Move credit + Future appointment hold.</div>`
     : A.apptMatched === 0
     ? `<div class="note" style="background:var(--bad-soft);color:var(--bad)"><b>No match.</b> None of the ${nA.toLocaleString()} accounts in the appointments report were found in the ATB. The column “${esc(colName)}” is probably not the account number. Fix it in step 2 and read the file again. Refunds and future appointment holds stay locked until then.</div>`
     : pct < 0.2
     ? `<div class="note"><b>Only ${A.apptMatched.toLocaleString()} of ${nA.toLocaleString()} appointment accounts (${Math.round(pct * 100)}%) matched the ATB.</b> Check that “${esc(colName)}” is the account number column in step 2.</div>`
-    : `<div class="pill ok" style="margin-top:8px">✓ Appointments matched: ${A.apptMatched.toLocaleString()} of ${nA.toLocaleString()} accounts (${Math.round(pct * 100)}%)</div>`;
+    : `<div class="pill ok" style="margin-top:8px">✓ Appointments matched: ${A.apptMatched.toLocaleString()} of ${nA.toLocaleString()} accounts (${Math.round(pct * 100)}%)</div>`);
   $("#insCount").textContent = `${S.A.insRows.length.toLocaleString()} insurance credit vouchers found.`;
   const nPat = pats.length;
   $("#statsBox").innerHTML = [
     ["Vouchers read", S.A.total], ["Accounts with patient credit", nPat], ["Insurance credit vouchers", S.A.insRows.length],
-    ["Appointments report", S.A.apptSet ? `${S.A.apptMatched.toLocaleString()} of ${S.A.apptSet.size.toLocaleString()} accounts matched` : "Not added"]
+    ["Appointments report", S.A.apptSet ? `${S.A.apptMatched.toLocaleString()} of ${S.A.apptSet.size.toLocaleString()} accounts matched` : "Not added"],
+    ["OPTIMIX report (already worked)", S.A.worked ? `${S.A.wSkip.toLocaleString()} vouchers skipped` : "Not added"]
   ].map(([l, v]) => `<div class="stat"><b>${typeof v === "number" ? v.toLocaleString() : esc(v)}</b><span>${esc(l)}</span></div>`).join("");
   renderNames();
 }
@@ -819,6 +864,7 @@ function unlock(){
   $("#s1").classList.toggle("done", has);
   $("#scopePanel").classList.toggle("off", !has);
   $("#apptPanel").classList.toggle("off", !S.appt);
+  $("#workedPanel").classList.toggle("off", !S.worked);
   $("#s2").classList.toggle("locked", !has);
   $("#s3").classList.toggle("locked", !analysed);
   $("#s4").classList.toggle("locked", !analysed);
@@ -911,7 +957,7 @@ async function copyTab(){
 /* ---------- events ---------- */
 function wireDrop(dropSel, inputSel, which){
   const d = $(dropSel), inp = $(inputSel);
-  d.addEventListener("click", e => { if (e.target.dataset.rm){ e.stopPropagation(); removeFile(e.target.dataset.rm); return; } if (!(which === "atb" ? S.atb : S.appt)) inp.click(); });
+  d.addEventListener("click", e => { if (e.target.dataset.rm){ e.stopPropagation(); removeFile(e.target.dataset.rm); return; } if (!S[which]) inp.click(); });
   d.addEventListener("keydown", e => { if (e.key === "Enter") inp.click(); });
   ["dragenter","dragover"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.add("over"); }));
   ["dragleave","drop"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.remove("over"); }));
@@ -919,25 +965,27 @@ function wireDrop(dropSel, inputSel, which){
   inp.addEventListener("change", () => { if (inp.files[0]) setFile(which, inp.files[0]); inp.value = ""; });
 }
 async function setFile(which, file){
-  const info = $(which === "atb" ? "#atbInfo" : "#apptInfo"); info.textContent = "Opening " + file.name + "…";
+  const info = $(DROPS[which].info); info.textContent = "Opening " + file.name + "…";
   try{
     const meta = await loadFileMeta(file);
     if (!meta.headers.filter(Boolean).length) throw new Error("no column headers found");
     if (which === "atb"){ S.carriers = new Map(); S.carriersFull = false; S.atb = meta; S.map = autoMatch(meta.headers, FIELDS); S.colSel = {patient:null, insurance:null}; }
-    else { S.appt = meta; S.apptMap = autoMatch(meta.headers, APPT_FIELDS); }
+    else if (which === "appt"){ S.appt = meta; S.apptMap = autoMatch(meta.headers, APPT_FIELDS); }
+    else { S.worked = meta; S.workedMap = autoMatch(meta.headers, WORKED_FIELDS); }
     renderDrop(which); renderMap(); invalidate();
     if (which === "atb" && !$("#optFold").open && FIELDS.some(f => f.req && !(S.map[f.k] >= 0))) {}
   } catch(e){ console.error(e); info.textContent = "Could not open this file: " + e.message; }
 }
-function removeFile(which){ if (which === "atb"){ S.atb = null; S.map = {}; } else { S.appt = null; S.apptMap = {}; } renderDrop(which); renderMap(); if (!S.atb){ $("#mapReq").innerHTML = ""; $("#mapOpt").innerHTML = ""; $("#mapSummary").innerHTML = ""; } invalidate(); }
+function removeFile(which){ if (which === "atb"){ S.atb = null; S.map = {}; } else if (which === "appt"){ S.appt = null; S.apptMap = {}; } else { S.worked = null; S.workedMap = {}; } renderDrop(which); renderMap(); if (!S.atb){ $("#mapReq").innerHTML = ""; $("#mapOpt").innerHTML = ""; $("#mapSummary").innerHTML = ""; } invalidate(); }
 
 wireDrop("#dropAtb", "#fileAtb", "atb");
 wireDrop("#dropAppt", "#fileAppt", "appt");
+wireDrop("#dropWorked", "#fileWorked", "worked");
 $("#scopeSeg").addEventListener("click", e => { const v = e.target.dataset.v; if (!v) return; S.scope = v; S.tab = 0; [...e.currentTarget.children].forEach(b => b.classList.toggle("on", b.dataset.v === v)); refresh(); });
 
 document.addEventListener("change", e => {
   const t = e.target;
-  if (t.dataset.map){ const [w, k] = t.dataset.map.split(":"); (w === "atb" ? S.map : S.apptMap)[k] = +t.value; if (w === "atb" && k === "carrier"){ S.carriers = new Map(); S.carriersFull = false; } if (w === "atb") S.colSel = {patient:null, insurance:null}; renderMap(); invalidate(); return; }
+  if (t.dataset.map){ const [w, k] = t.dataset.map.split(":"); ({atb:S.map, appt:S.apptMap, worked:S.workedMap})[w][k] = +t.value; if (w === "atb" && k === "carrier"){ S.carriers = new Map(); S.carriersFull = false; } if (w === "atb") S.colSel = {patient:null, insurance:null}; renderMap(); invalidate(); return; }
   if (t.dataset.cat){ S.cats[t.dataset.cat] = t.checked; refresh(); return; }
   if (t.id === "skipAppt"){ S.skipAppt = t.checked; if (t.checked) S.cats["MC + Refund"] = true; refresh(); return; }
   if (t.dataset.grp){ Object.keys(CATS).filter(k => CATS[k].group === t.dataset.grp).forEach(k => S.cats[k] = t.checked); refresh(); return; }
